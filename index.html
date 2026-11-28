@@ -78,6 +78,10 @@ input{font:inherit;color:inherit;border:0;outline:0;background:none;-webkit-user
 .d.today{background:var(--orange-tint);color:var(--orange-ink)}
 .d.today .v{color:var(--orange-ink)}
 .d.future{border:1.5px dashed #C9CCD2;color:var(--faint)}
+.d.future.has{color:var(--ink2);border-color:#A9ADB4}
+.d.future.has .v{color:var(--muted)}
+.d.future.sel{background:var(--orange);color:#fff;border-color:transparent}
+.d.future.sel .v{color:rgba(255,255,255,.85)}
 .d.sel{background:var(--orange);color:#fff}
 .d.sel .v{color:rgba(255,255,255,.85)}
 .wcap{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:13px;font-weight:600;color:var(--muted);height:24px;flex:none}
@@ -128,7 +132,7 @@ input{font:inherit;color:inherit;border:0;outline:0;background:none;-webkit-user
 .cta.big:disabled{background:var(--tile)}
 
 /* toast */
-.toast{visibility:hidden;position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 72px);z-index:80;transform:translate(-50%,180%);opacity:0;
+.toast{cursor:pointer;visibility:hidden;position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 72px);z-index:80;transform:translate(-50%,180%);opacity:0;
   background:var(--ink);color:#fff;border-radius:24px;height:48px;padding:0 6px 0 20px;display:flex;align-items:center;gap:14px;
   font-size:15px;font-weight:600;white-space:nowrap;max-width:calc(100% - 32px);box-shadow:0 10px 30px rgba(17,17,17,.22);transition:transform .38s var(--ease),opacity .25s,visibility 0s .38s}
 .toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .38s var(--ease),opacity .2s}
@@ -406,6 +410,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const diff = Math.round((parse(todayIso()) - parse(s)) / 864e5);
     if (diff === 0) return 'Hôm nay';
     if (diff === 1) return 'Hôm qua';
+    if (diff === -1) return 'Ngày mai';
     const d = parse(s); return DOW_LONG[d.getDay()] + ', ' + d.getDate() + '/' + (d.getMonth() + 1);
   }
   const short = s => { const d = parse(s); return d.getDate() + '/' + (d.getMonth() + 1); };
@@ -508,22 +513,20 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     for (let i = 0; i < 7; i++) {
       const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - dow + i), s = iso(d);
       let cls = 'd', val = '';
-      if (s > V.today) cls += ' future';
-      else {
-        const v = dayValue(d); sum += v || 0;
-        if (s === V.today) { cls += ' today'; val = v ? compact(v) : '—'; }
-        else if (v) { cls += ' done'; val = compact(v); }
-        else { cls += ' zero'; val = '—'; }
-        if (S.date === s) cls += ' sel';
-      }
-      h += '<button class="' + cls + '" data-d="' + s + '"' + (s > V.today ? ' disabled' : '') + '><span>' + DOW[d.getDay()] +
+      const v = dayValue(d); sum += v || 0;
+      if (s > V.today) { cls += ' future'; if (v) { cls += ' has'; val = compact(v); } }
+      else if (s === V.today) { cls += ' today'; val = v ? compact(v) : '—'; }
+      else if (v) { cls += ' done'; val = compact(v); }
+      else { cls += ' zero'; val = '—'; }
+      if (S.date === s) cls += ' sel';
+      h += '<button class="' + cls + '" data-d="' + s + '"><span>' + DOW[d.getDay()] +
         '</span><span class="v tn">' + (val || '&nbsp;') + '</span></button>';
     }
     $('week').innerHTML = h;
     $('wsum').textContent = 'Tuần này ' + nf(sum) + 'đ';
   }
   $('week').addEventListener('click', e => {
-    const b = e.target.closest('.d'); if (!b || b.disabled) return;
+    const b = e.target.closest('.d'); if (!b) return;
     const s = b.dataset.d;
     S.date = (s === V.today || S.date === s) ? null : s;
     renderWeek(); renderPick(); renderEditor();
@@ -532,10 +535,10 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
   function renderPick() {
     $('pick').classList.toggle('on', !!S.date);
     $('pickTxt').textContent = S.date ? 'Ghi cho ' + short(S.date) : 'Ngày khác';
-    $('dateIn').max = V.today; $('dateIn').value = S.date || V.today;
+    $('dateIn').value = S.date || V.today;
   }
   $('dateIn').addEventListener('change', function () {
-    let v = this.value; if (!v || v > V.today) v = V.today;
+    let v = this.value; if (!v) v = V.today;
     S.date = v === V.today ? null : v; renderWeek(); renderPick(); renderEditor();
   });
   $('clr').onclick = () => { S.date = null; renderWeek(); renderPick(); renderEditor(); };
@@ -594,6 +597,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
   $('pad').addEventListener('pointerdown', e => {
     const b = e.target.closest('.k'); if (!b) return;
     e.preventDefault(); b.classList.add('p'); press(b.dataset.k);
+    if ($('toast').classList.contains('show') && !S.updateReady) hideToast();
     if (b.dataset.k === 'del') holdT = setTimeout(() => { S.digits = ''; renderEditor(); }, 500);
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $('pad').addEventListener(ev, e => {
@@ -715,6 +719,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     clearTimeout(toastT);
     if (!opt.sticky) toastT = setTimeout(hideToast, action ? 5000 : 2600);
   }
+  $('toast').addEventListener('click', e => { if (!e.target.closest('button')) hideToast(); });
   function hideToast() {
     $('toast').classList.remove('show');
     if (S.updateReady) setTimeout(showUpdate, 450);
@@ -736,7 +741,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
   function goMonth(delta) {
     if (!S.mv) return;
     const idx = S.mv.y * 12 + S.mv.m - 1 + delta;
-    if (idx > V.y * 12 + V.m - 1) return;
+    if (idx > V.y * 12 + V.m - 1 + 12) return;
     S.mv = { y: Math.floor(idx / 12), m: idx % 12 + 1 }; S.selDay = null;
     renderSheet(); $('shBody').scrollTop = 0;
   }
@@ -782,7 +787,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const body = $('shBody'), top = body.scrollTop;
     const isCur = S.mv.y === V.y && S.mv.m === V.m;
     $('shTitle').innerHTML = 'Tháng ' + S.mv.m + ' <span>' + S.mv.y + '</span>';
-    $('mNext').disabled = isCur;
+    $('mNext').disabled = S.mv.y * 12 + S.mv.m >= V.y * 12 + V.m + 12;
     const md = monthData();
     if (md === undefined) { body.classList.add('loading'); $('mPrev').disabled = true; return; }
     body.classList.remove('loading');
@@ -792,7 +797,8 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
       return;
     }
     $('mPrev').disabled = !md.hasPrev;
-    const upto = isCur ? V.d : md.nd;
+    const isFuture = S.mv.y * 12 + S.mv.m > V.y * 12 + V.m;
+    const upto = isCur ? V.d : isFuture ? 0 : md.nd;
     let h = '<div class="total tn">' + money(md.total) + '</div>';
 
     let cap = '';
@@ -816,12 +822,12 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const avg = upto ? md.total / upto : 0;
     let max = 0, maxD = 0; md.days.forEach((x, i) => { if (x > max) { max = x; maxD = i + 1; } });
     h += '<div class="stats">' +
-      '<div class="st"><div class="l">TB mỗi ngày</div><div class="v tn">' + compact(avg) + '</div><div class="s">' + upto + ' ngày</div></div>' +
+      '<div class="st"><div class="l">TB mỗi ngày</div><div class="v tn">' + (upto ? compact(avg) : '—') + '</div><div class="s">' + (upto ? upto + ' ngày' : 'Chưa tới') + '</div></div>' +
       '<div class="st"><div class="l">Cao nhất</div><div class="v tn">' + (max ? compact(max) : '—') + '</div><div class="s">' + (max ? 'Ngày ' + maxD : '&nbsp;') + '</div></div>' +
       '<div class="st"><div class="l">Khoản lớn</div><div class="v tn">' + (md.big.total ? compact(md.big.total) : '—') + '</div><div class="s">' + md.big.items.length + ' khoản</div></div></div>';
 
     const sel = S.selDay;
-    const capL = sel ? 'Ngày ' + sel + '/' + S.mv.m : (isCur ? 'Hôm nay' : 'Chạm vào cột để xem ngày');
+    const capL = sel ? (isCur && sel > V.d ? 'Ghi trước · ' : '') + 'Ngày ' + sel + '/' + S.mv.m : (isCur ? 'Hôm nay' : 'Chạm vào cột để xem ngày');
     const capR = sel ? money(md.days[sel - 1]) : (isCur ? money(md.days[V.d - 1]) : '');
     h += '<div class="card chart"><div class="ccap"><span>' + capL + '</span><b class="tn">' + capR + '</b></div>' +
       '<svg class="bars" id="bars" preserveAspectRatio="none" viewBox="0 0 300 132">' + barsSvg(md, upto, avg, sel || (isCur ? V.d : 0)) + '</svg>' +
@@ -842,9 +848,10 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const pre = S.mv.y + '-' + pad2(S.mv.m) + '-';
     let groups = '', count = 0, plain = '';
     const flushPlain = () => { if (plain) { groups += '<div class="grp"><div class="rows">' + plain + '</div></div>'; plain = ''; } };
-    for (let dd = upto; dd >= 1; dd--) {
+    for (let dd = md.nd; dd >= 1; dd--) {
       if (sel && dd !== sel) continue;
       const date = pre + pad2(dd), list = by[date] || [], val = md.days[dd - 1] || 0;
+      if (!val && !list.length && !(sel || dd <= upto)) continue;
       if (!val && !list.length && !sel) continue;
       count++;
       if (!list.length) {   // ngày chỉ có số nhập trong Sheets: gộp thành 1 dòng gọn
@@ -877,6 +884,11 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     let h = '';
     for (let i = 0; i < n; i++) {
       const x = (i * (bw + gap)).toFixed(2);
+      if (i + 1 > upto && md.days[i] > 0) {
+        const fh = Math.max(4, md.days[i] / top * (H - 4));
+        h += '<rect x="' + x + '" y="' + (H - fh).toFixed(2) + '" width="' + bw.toFixed(2) + '" height="' + fh.toFixed(2) + '" rx="' + Math.min(3, bw / 2) + '" fill="' + (i + 1 === hi ? 'var(--orange)' : '#BFC2C8') + '"/>';
+        continue;
+      }
       if (i + 1 > upto) { h += '<rect x="' + x + '" y="' + (H - 6) + '" width="' + bw.toFixed(2) + '" height="6" rx="2" fill="none" stroke="#C9CCD2" stroke-width="1" stroke-dasharray="2 2" vector-effect="non-scaling-stroke"/>'; continue; }
       const bh = Math.max(4, (md.days[i] || 0) / top * (H - 4));
       const fill = i + 1 === hi ? 'var(--orange)' : md.days[i] ? 'var(--ink)' : 'var(--tile)';
@@ -892,7 +904,8 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
       const md = monthData(); if (!md) return;
       const isCur = S.mv.y === V.y && S.mv.m === V.m, upto = isCur ? V.d : md.nd;
       const r = bars.getBoundingClientRect();
-      const i = Math.max(0, Math.min(upto - 1, Math.floor((e.clientX - r.left) / r.width * md.nd)));
+      let i = Math.max(0, Math.min(md.nd - 1, Math.floor((e.clientX - r.left) / r.width * md.nd)));
+      if (i + 1 > upto && !(md.days[i] > 0)) { if (!upto) return; i = upto - 1; }
       S.selDay = S.selDay === i + 1 ? null : i + 1; renderSheet(true); return;
     }
     const act = e.target.closest('[data-act]');
