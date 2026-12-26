@@ -450,9 +450,17 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     if (v.prev && y === v.prev.year && m === v.prev.month) return v.prev;
     return null;
   }
+  const bigKey = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   function put(v, e) {
     const md = monthIn(v, e.date); if (!md) return;
-    if (e.big) { if (md.big) { md.big.items.push({ id: e.id, name: e.note, amount: e.amount, date: e.date, time: e.time, pending: e.pending }); md.big.total += e.amount; } return; }
+    if (e.big) {
+      if (!md.big) return;
+      const ent = { id: e.id, date: e.date, time: e.time, amount: e.amount, note: e.note, pending: e.pending };
+      const it = md.big.items.find(x => bigKey(x.name) === bigKey(e.note));   // cùng tên → cộng dồn
+      if (it) { it.amount += e.amount; it.entries = [ent].concat(it.entries || []); if (e.pending) it.pending = true; }
+      else md.big.items.push({ id: e.id, name: e.note, amount: e.amount, date: e.date, time: e.time, pending: e.pending, entries: [ent] });
+      md.big.total += e.amount; return;
+    }
     const i = +e.date.slice(8) - 1;
     md.days[i] = (md.days[i] || 0) + e.amount; md.total += e.amount;
     if (md.entries) md.entries.unshift(e);
@@ -461,8 +469,13 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const md = monthIn(v, meta.date); if (!md) return;
     if (meta.big) {
       if (!md.big) return;
-      const i = md.big.items.findIndex(x => x.id === id);
-      if (i >= 0) { md.big.total -= md.big.items[i].amount; md.big.items.splice(i, 1); }
+      const i = md.big.items.findIndex(x => x.id === id || (x.entries || []).some(en => en.id === id));
+      if (i >= 0) {
+        const it = md.big.items[i];
+        it.amount -= meta.amount; md.big.total -= meta.amount;
+        it.entries = (it.entries || []).filter(en => en.id !== id);
+        if (it.amount <= 0) md.big.items.splice(i, 1);
+      }
       return;
     }
     const i = +meta.date.slice(8) - 1;
@@ -887,10 +900,16 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
 
     if (md.big.items.length && !sel) {
       h += '<div class="sec"><h3>Khoản lớn</h3><span class="tn">' + nf(md.big.total) + 'đ</span></div><div class="grp"><div class="rows">';
-      md.big.items.forEach(it => {
-        const ro = !it.id || it.pending;
-        h += '<button class="row' + (it.pending ? ' pend' : '') + (it.id ? '' : ' ro') + '"' + (ro ? '' : ' data-id="' + esc(it.id) + '" data-big="1"') + '>' +
-          '<div class="t"><div class="n">' + esc(it.name) + '</div><div class="s">' + (it.pending ? 'Đang đồng bộ' : it.date ? label(it.date) : 'Nhập trong Sheets') + '</div></div>' +
+      md.big.items.forEach((it, bi) => {
+        const ents = (it.entries || []).filter(x => !x.pending), n = (it.entries || []).length;
+        const manual = it.amount - (it.entries || []).reduce((s2, x) => s2 + x.amount, 0);
+        const sub = it.pending ? 'Đang đồng bộ'
+          : n > 1 ? n + ' lần ghi · gần nhất ' + label(it.entries[0].date).toLowerCase()
+          : n === 1 ? label(it.entries[0].date) + (manual > 0 ? ' · có thêm số nhập trong Sheets' : '')
+          : 'Nhập trong Sheets';
+        const tappable = ents.length > 0 && !it.pending;
+        h += '<button class="row' + (it.pending ? ' pend' : '') + (tappable ? '' : ' ro') + '"' + (tappable ? ' data-bi="' + bi + '"' : '') + '>' +
+          '<div class="t"><div class="n">' + esc(it.name) + '</div><div class="s">' + sub + '</div></div>' +
           '<div class="a tn">' + nf(it.amount) + 'đ</div></button>';
       });
       h += '</div></div>';
@@ -964,6 +983,13 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     if (act) { if (act.dataset.act === 'budget') openBudget(); else { S.selDay = null; renderSheet(true); } return; }
     const row = e.target.closest('.row');
     if (!row) return;
+    if (row.dataset.bi !== undefined) {           // khoản lớn đã cộng dồn
+      const md0 = monthData(); if (!md0) return;
+      const it = md0.big.items[+row.dataset.bi]; if (!it) return;
+      const manual = it.amount - it.entries.reduce((s2, x) => s2 + x.amount, 0);
+      if (it.entries.length === 1 && manual <= 0) return openAct(Object.assign({ big: true, name: it.name }, it.entries[0]));
+      return openGroup(it, manual);
+    }
     if (!row.dataset.id) { if (/Sheets/.test(row.textContent)) toast('Số này nhập thẳng trong Sheets, sửa trong bảng nhé'); return; }
     const md = monthData(); if (!md) return;
     const it = row.dataset.big ? md.big.items.find(x => x.id === row.dataset.id) : (md.entries || []).find(x => x.id === row.dataset.id);
@@ -972,6 +998,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
 
   /* ================= bảng hành động ================= */
   function showAct(html, topMode) {
+    $('toast').classList.remove('show');          // không để thông báo che bảng
     $('actBox').innerHTML = html;
     $('act').style.top = topMode ? 'max(10px, env(safe-area-inset-top))' : '';
     $('act').style.bottom = topMode ? 'auto' : '';
@@ -981,6 +1008,18 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
   $('scrim2').onclick = closeAct;
 
   let actItem = null;
+  let groupItems = [];
+  function openGroup(it, manual) {
+    groupItems = it.entries.map(x => Object.assign({ big: true, name: it.name }, x));
+    let rows = '';
+    groupItems.forEach((x, i) => {
+      rows += '<button class="row" data-a="gi" data-i="' + i + '"><div class="t"><div class="n">' + label(x.date) + '</div><div class="s">' + (x.time || '') + '</div></div><div class="a tn">' + nf(x.amount) + 'đ</div></button>';
+    });
+    if (manual > 0) rows += '<div class="row ro"><div class="t"><div class="n mu">Nhập trong Sheets</div></div><div class="a tn">' + nf(manual) + 'đ</div></div>';
+    showAct('<div class="ai tn">' + money(it.amount) + '</div><div class="as">' + esc(it.name) + ' · cộng dồn ' + groupItems.length + ' lần ghi. Chạm vào một lần để sửa hoặc xoá.</div>' +
+      '<div class="rows" style="background:var(--bg);margin-top:14px;max-height:46vh;overflow-y:auto">' + rows + '</div>' +
+      '<button class="cancel" data-a="close">Đóng</button>');
+  }
   function openAct(it) {
     actItem = it;
     showAct('<div class="ai tn">' + money(it.amount) + '</div><div class="as">' + esc(it.note || it.name || 'Khoản chi') + ' · ' + label(it.date) +
@@ -992,6 +1031,7 @@ svg.bars{display:block;width:100%;height:132px;touch-action:pan-y}
     const b = e.target.closest('button'); if (!b) return;
     const a = b.dataset.a;
     if (a === 'close') return closeAct();
+    if (a === 'gi') return openAct(groupItems[+b.dataset.i]);
     if (a === 'edit') return startEdit(actItem);
     if (a === 'del') { const it = actItem; closeAct(); return removeEntry(it.id, { date: it.date, amount: it.amount, big: it.big, note: it.note || it.name }); }
     if (a === 'bsave') return saveBudget(toNumberStr($('bIn').value));
